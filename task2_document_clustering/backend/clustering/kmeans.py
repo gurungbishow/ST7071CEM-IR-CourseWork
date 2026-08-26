@@ -51,6 +51,9 @@ class DocumentClusterer:
         self.model_path = os.path.join(self.base_dir, 'kmeans_model.pkl')
         self.vectorizer_path = os.path.join(self.base_dir, 'vectorizer.pkl')
         self.mapping_path = os.path.join(self.base_dir, 'cluster_mapping.pkl')
+        self.model_info_path = os.path.join(self.base_dir, 'model_info.pkl')
+        self.pca_data_path = os.path.join(self.base_dir, 'pca_data.pkl')
+        self.cm_data_path = os.path.join(self.base_dir, 'cm_data.pkl')
         self.dataset_path = os.path.join(os.path.dirname(self.base_dir), 'dataset', 'dataset.csv')
         # Caches
         self._cached_model_info = None
@@ -91,6 +94,18 @@ class DocumentClusterer:
         self._cached_model_info = None
         self._cached_pca_data = None
         self._cached_cm_data = None
+        
+        # Remove old cached files
+        for path in [self.model_info_path, self.pca_data_path, self.cm_data_path]:
+            if os.path.exists(path):
+                os.remove(path)
+                
+        # Precompute and cache the slow parts
+        print("Precomputing model info, PCA, and confusion matrix...")
+        self.get_model_info()
+        self.get_pca_data()
+        self.get_confusion_matrix_data()
+
         return {"total_documents": len(df), "cluster_mapping": self.cluster_to_category, "inertia": self.kmeans.inertia_}
 
     def load_model(self):
@@ -124,6 +139,12 @@ class DocumentClusterer:
             self.load_model()
         if self._cached_model_info is not None:
             return self._cached_model_info
+        if os.path.exists(self.model_info_path):
+            self._cached_model_info = joblib.load(self.model_info_path)
+            if os.path.exists(self.model_path):
+                self._cached_model_info["trained_date"] = pd.to_datetime(os.path.getmtime(self.model_path), unit='s').strftime('%Y-%m-%d')
+            return self._cached_model_info
+
         trained_date = "Unknown"
         if os.path.exists(self.model_path):
             trained_date = pd.to_datetime(os.path.getmtime(self.model_path), unit='s').strftime('%Y-%m-%d')
@@ -147,6 +168,7 @@ class DocumentClusterer:
             "trained_date": trained_date,
             "distribution": {k: int(v) for k, v in distribution.items()}
         }
+        joblib.dump(self._cached_model_info, self.model_info_path)
         return self._cached_model_info
 
     def get_pca_data(self):
@@ -155,6 +177,10 @@ class DocumentClusterer:
             self.load_model()
         if self._cached_pca_data is not None:
             return self._cached_pca_data
+        if os.path.exists(self.pca_data_path):
+            self._cached_pca_data = joblib.load(self.pca_data_path)
+            return self._cached_pca_data
+
         df = pd.read_csv(self.dataset_path)
         df['processed_text'] = df['content'].apply(self.preprocess_text)
         X = self.vectorizer.transform(df['processed_text'])
@@ -178,6 +204,7 @@ class DocumentClusterer:
                 "type": "centroid"
             })
         self._cached_pca_data = points
+        joblib.dump(self._cached_pca_data, self.pca_data_path)
         return points
 
     def get_confusion_matrix_data(self):
@@ -186,6 +213,10 @@ class DocumentClusterer:
             return self._cached_cm_data
         if not self.load_model():
             return None
+        if os.path.exists(self.cm_data_path):
+            self._cached_cm_data = joblib.load(self.cm_data_path)
+            return self._cached_cm_data
+
         from sklearn.metrics import confusion_matrix
         if not os.path.exists(self.dataset_path):
             return None
@@ -206,6 +237,7 @@ class DocumentClusterer:
             f1 = (2 * precision * recall) / (precision + recall) if (precision + recall) > 0 else 0
             metrics.append({"category": label, "precision": round(precision, 4), "recall": round(recall, 4), "f1": round(f1, 4)})
         self._cached_cm_data = {"labels": labels, "matrix": cm.tolist(), "metrics": metrics}
+        joblib.dump(self._cached_cm_data, self.cm_data_path)
         return self._cached_cm_data
 
 if __name__ == "__main__":
